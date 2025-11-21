@@ -1,0 +1,274 @@
+import java.io.*;
+import java.nio.charset.StandardCharsets;
+import java.time.LocalDateTime;
+import java.util.*;
+
+/* -------------------------------------------------------------------------
+   WearableData CLASS
+   Represents a single reading from a wearable device
+   ------------------------------------------------------------------------- */
+class WearableData {
+    LocalDateTime timestamp;
+    int heartRate;
+    int steps;
+    double bodyTemp;
+    boolean tampered;
+    String deviceId;
+
+    public WearableData(LocalDateTime timestamp, int heartRate, int steps, double bodyTemp, boolean tampered, String deviceId) {
+        this.timestamp = timestamp;
+        this.heartRate = heartRate;
+        this.steps = steps;
+        this.bodyTemp = bodyTemp;
+        this.tampered = tampered;
+        this.deviceId = deviceId;
+    }
+
+    @Override
+    public String toString() {
+        return timestamp + " | Device: " + deviceId +
+                " | HR: " + heartRate + " bpm | Steps: " + steps +
+                " | Temp: " + String.format("%.2f", bodyTemp) +
+                "°C | Tampered? " + tampered;
+    }
+}
+
+/* -------------------------------------------------------------------------
+   AttackData CLASS
+   Extends WearableData with attack detection info (severity, reason, risk score, type)
+   ------------------------------------------------------------------------- */
+class AttackData extends WearableData {
+    String severity;
+    String reason;
+    int riskScore;
+    String attackType; // Tamper, Replay, Flood
+
+    public AttackData(WearableData data, String severity, String reason, int riskScore, String attackType) {
+        super(data.timestamp, data.heartRate, data.steps, data.bodyTemp, data.tampered, data.deviceId);
+        this.severity = severity;
+        this.reason = reason;
+        this.riskScore = riskScore;
+        this.attackType = attackType;
+    }
+
+    @Override
+    public String toString() {
+        return super.toString() + " | Severity: " + severity + " | Reason: " + reason + " | RiskScore: " + riskScore + " | Type: " + attackType;
+    }
+}
+
+/* -------------------------------------------------------------------------
+   DataSimulator CLASS
+   Generates normal and attack data for multiple wearable devices
+   ------------------------------------------------------------------------- */
+class DataSimulator {
+    private static final Random random = new Random();
+    private static final String[] DEVICE_IDS = {"DEV001", "DEV002", "DEV003"};
+
+    public static List<WearableData> generateData(int totalEntries) {
+        List<WearableData> dataList = new ArrayList<>();
+        Map<String, LocalDateTime> lastTimestampMap = new HashMap<>();
+
+        for (int i = 0; i < totalEntries; i++) {
+            String deviceId = DEVICE_IDS[random.nextInt(DEVICE_IDS.length)];
+
+            // Determine timestamp for the device
+            LocalDateTime timestamp = lastTimestampMap.getOrDefault(deviceId,
+                    LocalDateTime.now().minusMinutes(totalEntries - i));
+
+            // Normal vital signs
+            int heartRate = 60 + random.nextInt(61); // 60-120 bpm
+            int steps = random.nextInt(10000);
+            double bodyTemp = 36 + random.nextDouble() * 2; // 36-38°C
+
+            // Randomly decide multiple attacks
+            boolean tampered = random.nextDouble() < 0.1; // 10% chance
+            boolean replay = random.nextDouble() < 0.1;   // 10% chance
+            boolean flood = random.nextDouble() < 0.1;    // 10% chance
+
+            if (tampered) {
+                int type = random.nextInt(3);
+                switch (type) {
+                    case 0 -> heartRate = 200 + random.nextInt(50); // unrealistic heart rate
+                    case 1 -> steps = 50000 + random.nextInt(50000); // unrealistic steps
+                    case 2 -> bodyTemp = 40 + random.nextDouble() * 5; // high fever
+                }
+            }
+
+            // Add main reading
+            dataList.add(new WearableData(timestamp, heartRate, steps, bodyTemp, tampered, deviceId));
+
+            // Extra flood entries if needed
+            if (flood) {
+                int extra = 5 + random.nextInt(5); // 5-9 extra readings
+                for (int j = 0; j < extra; j++) {
+                    dataList.add(new WearableData(timestamp, heartRate, steps, bodyTemp, tampered, deviceId));
+                }
+            }
+
+            // Move timestamp forward for next reading
+            lastTimestampMap.put(deviceId, timestamp.plusMinutes(1));
+        }
+
+        return dataList;
+    }
+}
+
+/* -------------------------------------------------------------------------
+   CyberAttackDetector CLASS
+   Detects tampering, replay attacks, and flooding
+   ------------------------------------------------------------------------- */
+class CyberAttackDetector {
+
+    public static List<AttackData> detectAttacks(List<WearableData> dataList) {
+        List<AttackData> attacks = new ArrayList<>();
+        Map<String, Set<LocalDateTime>> deviceTimestamps = new HashMap<>();
+        Map<String, Map<LocalDateTime, Integer>> floodCounter = new HashMap<>();
+
+        for (WearableData data : dataList) {
+            String reason = "";
+            String severity = "";
+            int riskScore = 0;
+            String attackType = "";
+
+            // Tampered detection
+            if (data.tampered || data.heartRate > 180 || data.steps > 50000 || data.bodyTemp > 39) {
+                reason += "Tampered or unrealistic data; ";
+                riskScore += 5;
+                attackType += "Tamper ";
+            }
+
+            // Replay detection
+            deviceTimestamps.putIfAbsent(data.deviceId, new HashSet<>());
+            if (deviceTimestamps.get(data.deviceId).contains(data.timestamp)) {
+                reason += "Replay attack; ";
+                riskScore += 4;
+                attackType += "Replay ";
+            }
+            deviceTimestamps.get(data.deviceId).add(data.timestamp);
+
+            // Flood detection
+            floodCounter.putIfAbsent(data.deviceId, new HashMap<>());
+            int count = floodCounter.get(data.deviceId).getOrDefault(data.timestamp, 0) + 1;
+            floodCounter.get(data.deviceId).put(data.timestamp, count);
+            if (count > 5) { // threshold for flooding
+                reason += "Flooding detected; ";
+                riskScore += 3;
+                attackType += "Flood ";
+            }
+
+            // Assign severity based on combined risk score
+            if (riskScore > 0) {
+                if (riskScore >= 10) severity = "Severe";
+                else if (riskScore >= 5) severity = "Moderate";
+                else severity = "Mild";
+
+                attacks.add(new AttackData(data, severity, reason, riskScore, attackType.trim()));
+            }
+        }
+
+        return attacks;
+    }
+}
+
+/* -------------------------------------------------------------------------
+   CSVExporter CLASS
+   Exports data to CSV files (normal and attacks)
+   ------------------------------------------------------------------------- */
+class CSVExporter {
+    public static void saveToCSV(List<? extends WearableData> dataList, String filename) {
+        try (PrintWriter pw = new PrintWriter(
+                new OutputStreamWriter(new FileOutputStream(filename), StandardCharsets.UTF_8))) {
+
+            // If attack data
+            if (!dataList.isEmpty() && dataList.get(0) instanceof AttackData) {
+                pw.println("Timestamp,Device,HeartRate,Steps,BodyTemp,Tampered,Severity,Reason,RiskScore,AttackType");
+                for (WearableData d : dataList) {
+                    AttackData data = (AttackData) d;
+                    pw.printf("%s,%s,%d,%d,%.2f,%b,%s,%s,%d,%s%n",
+                            data.timestamp, data.deviceId, data.heartRate, data.steps,
+                            data.bodyTemp, data.tampered, data.severity, data.reason, data.riskScore, data.attackType);
+                }
+            } else { // Normal data
+                pw.println("Timestamp,Device,HeartRate,Steps,BodyTemp,Tampered");
+                for (WearableData d : dataList) {
+                    pw.printf("%s,%s,%d,%d,%.2f,%b%n",
+                            d.timestamp, d.deviceId, d.heartRate, d.steps, d.bodyTemp, d.tampered);
+                }
+            }
+
+            System.out.println("CSV Exported → " + filename);
+        } catch (IOException e) {
+            System.out.println("Error writing CSV: " + e.getMessage());
+        }
+    }
+}
+
+/* -------------------------------------------------------------------------
+   ConsoleColor CLASS
+   ANSI color codes for console output
+   ------------------------------------------------------------------------- */
+class ConsoleColor {
+    public static final String RESET = "\u001B[0m";
+    public static final String RED = "\u001B[31m";
+    public static final String YELLOW = "\u001B[33m";
+    public static final String GREEN = "\u001B[32m";
+}
+
+/* -------------------------------------------------------------------------
+   MAIN PROGRAM
+   Generates datasets, detects attacks, prints reports, exports CSVs
+   ------------------------------------------------------------------------- */
+public class WearableTamperDetection {
+
+    public static void main(String[] args) {
+        int[] datasetSizes = {50, 100, 200};
+
+        for (int size : datasetSizes) {
+            System.out.println("\n==============================");
+            System.out.println("Generating dataset with " + size + " entries...");
+
+            // Generate simulated wearable data
+            List<WearableData> dataList = DataSimulator.generateData(size);
+
+            System.out.println("Detecting cyber attacks...");
+
+            // Detect attacks in the dataset
+            List<AttackData> attacks = CyberAttackDetector.detectAttacks(dataList);
+
+            // Severity counters
+            int severeCount = 0, moderateCount = 0, mildCount = 0;
+            int tamperCount = 0, replayCount = 0, floodCount = 0;
+
+            // Print detected attacks with color
+            System.out.println("\n=== Cyber Attacks (Color-Coded by Severity) ===");
+            for (AttackData data : attacks) {
+                String color;
+                switch (data.severity) {
+                    case "Severe" -> { color = ConsoleColor.RED; severeCount++; }
+                    case "Moderate" -> { color = ConsoleColor.YELLOW; moderateCount++; }
+                    default -> { color = ConsoleColor.GREEN; mildCount++; }
+                }
+
+                if (data.attackType.contains("Tamper")) tamperCount++;
+                if (data.attackType.contains("Replay")) replayCount++;
+                if (data.attackType.contains("Flood")) floodCount++;
+
+                System.out.println(color + data + ConsoleColor.RESET);
+            }
+
+            // Daily summary
+            System.out.println("\n--- Daily Summary ---");
+            System.out.println("Dataset size: " + size);
+            System.out.println("Total attacks detected: " + attacks.size());
+            System.out.println("Severe: " + severeCount + " | Moderate: " + moderateCount + " | Mild: " + mildCount);
+            System.out.println("Tampered: " + tamperCount + " | Replay: " + replayCount + " | Flooding: " + floodCount);
+
+            // Export CSV files
+            CSVExporter.saveToCSV(dataList, "wearable_data_" + size + ".csv");
+            CSVExporter.saveToCSV(attacks, "cyber_attacks_" + size + ".csv");
+        }
+
+        System.out.println("\nAll datasets generated and cyber attack detection completed.");
+    }
+}
